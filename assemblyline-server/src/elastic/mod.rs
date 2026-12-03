@@ -715,6 +715,12 @@ impl ElasticHelper {
             // authentication errors
             warn!("[{request}] No connection to Elasticsearch server(s) retrying...");
             return Ok(None)
+        } else if StatusCode::BAD_REQUEST == status {
+            if let Ok(body) = serde_json::from_slice::<responses::Error>(&body) {
+                if body.error._type == "resource_already_exists_exception" {
+                    return Err(ElasticErrorInner::ResourceAlreadyExists.into())
+                }
+            }
         }
 
             // return if status.is_server_error() {
