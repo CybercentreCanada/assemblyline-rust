@@ -25,6 +25,7 @@ use redis_objects::{increment, AutoExportingMetrics, Hashmap, RedisObjects};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+use crate::service_api::helpers::client_info::ClientInfo;
 use crate::service_api::v1::task::models::{Result as ApiResult};
 use crate::common::heuristics::{HeuristicHandler, InvalidHeuristicException};
 use crate::common::odm::value_to_string;
@@ -204,9 +205,19 @@ impl TaskingClient {
         Ok(())
     }
 
-    pub async fn compare_service_info(&self, service_data: JsonMap, log_prefix: &str) -> Result<RegisterResponse, RegisterError> {
+    pub async fn register_instance(&self, client: &ClientInfo, service_data: JsonMap, log_prefix: &str) -> Result<RegisterResponse, RegisterError> {
         // normalize the service_data the same as we would during registration
         let (service, _heuristics) = self.normalize_service_info(service_data)?;
+
+        // check that this call had permissions that match its body
+        if client.service_name != service.name {
+            error!("{log_prefix}Service [{}/{}] tried to register the wrong service: {}", client.service_name, client.service_version, service.name);
+            return Err(RegisterError::Permission)
+        }
+        if client.service_version != service.version {
+            error!("{log_prefix}Service [{}/{}] tried to register the wrong version: {}", client.service_name, client.service_version, service.version);
+            return Err(RegisterError::Permission)
+        }
 
         // get the currently running configuration for the service
         let service_config = match self.datastore.get_service_with_delta(&service.name, None).await? {
@@ -225,22 +236,10 @@ impl TaskingClient {
             return Err(RegisterError::Permission)
         }
 
-        Ok(RegisterResponse{
-            keep_alive: true,
-            new_heuristics: vec![],
-            service_config
-        })
+        Ok(RegisterResponse { keep_alive: true, new_heuristics: vec![], service_config })
     }
 
     pub fn normalize_service_info(&self, mut service_data: JsonMap) -> Result<(Service, Option<Value>), RegisterError> {
-        // Initialize the classification strings
-        if !service_data.contains_key("classification") {
-            service_data.insert("classification".to_string(), json!(self.classification_engine.unrestricted()));
-        }
-        if !service_data.contains_key("default_result_classification") {
-            service_data.insert("default_result_classification".to_string(), json!(self.classification_engine.unrestricted()));
-        }
-
         // Get heuristics list
         let heuristics = service_data.remove("heuristics");
 
@@ -251,9 +250,6 @@ impl TaskingClient {
         let default_registry_type = json!(self.config.services.preferred_registry_type);
         if let Some(Value::Object(docker_config)) = service_data.get_mut("docker_config") {
             fix_docker_config(docker_config, &default_registry_type)?;
-        }
-        if !service_data.contains_key("privileged") {
-            service_data.insert("privileged".to_owned(), json!(self.config.services.prefer_service_privileged));
         }
         if let Some(Value::Object(deps)) = service_data.get_mut("dependencies") {
             for dep in deps.values_mut() {
@@ -275,9 +271,6 @@ impl TaskingClient {
                 return Err(RegisterError::Formatting(format!("Parsing Service: {err:?}")))
             }
         };
-        if service.name.is_empty() || service.version.is_empty() {
-            return Err(RegisterError::Formatting("Service name and version must be supplied".to_string()));
-        }
 
         // Fix service version, we don't need to see the stable label
         service.version = match service.version.remove_stable() {
@@ -288,11 +281,17 @@ impl TaskingClient {
         Ok((service, heuristics))
     }
 
-    pub async fn register_service(&self, service_data: JsonMap, log_prefix: &str) -> Result<RegisterResponse, RegisterError> {
-        debug!("Registring service: {:?}", service_data.get("name"));
+    pub async fn register_new_manifest(&self, service_name: ServiceName, service_data: JsonMap, log_prefix: &str) -> Result<RegisterResponse, RegisterError> {
+        debug!("Registering service: {:?}", service_data.get("name"));
         let mut keep_alive = true;
 
         let (service, heuristics) = self.normalize_service_info(service_data)?;
+
+        // check that this call had permissions that match its body
+        if service_name != service.name {
+            error!("{log_prefix}Service [{service_name}] tried to update the wrong service: {}", service.name);
+            return Err(RegisterError::Permission)
+        }
 
         // Save service if it doesn't already exist
         let key = format!("{}_{}", service.name, service.version);
