@@ -15,7 +15,8 @@ use poem::{handler, put, Endpoint, EndpointExt, Result, Response, Route};
 use serde::{Deserialize, Serialize};
 
 use crate::constants::ServiceApiKeyConfig;
-use crate::service_api::helpers::auth::{ClientInfo, ServiceAuth};
+use crate::service_api::helpers::auth::ServiceAuth;
+use crate::service_api::helpers::client_info::ClientInfo;
 use crate::service_api::helpers::{make_api_response, make_empty_api_error};
 use crate::service_api::helpers::tasking::TaskingClient;
 
@@ -46,9 +47,9 @@ async fn register_service(
     Data(api_key): Data<&ServiceApiKeyConfig>,
 ) -> Result<Response> {
     let outcome = if api_key.allow_registry_writing {
-        tasking.register_service(body, &format!("{} - ", client_info.client_id)).await
+        tasking.register_new_manifest(client_info.service_name, body, &format!("{} - ", client_info.client_id)).await
     } else {
-        tasking.compare_service_info(body, &format!("{} - ", client_info.client_id)).await
+        tasking.register_instance(&client_info, body, &format!("{} - ", client_info.client_id)).await
     };
 
     match outcome {

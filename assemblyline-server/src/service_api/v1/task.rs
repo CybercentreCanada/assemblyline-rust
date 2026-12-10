@@ -20,11 +20,12 @@ use poem::web::{Data, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::service_api::helpers::auth::{ClientInfo, ServiceAuth};
+use crate::service_api::helpers::auth::ServiceAuth;
+use crate::service_api::helpers::client_info::ClientInfo;
 use crate::service_api::helpers::{make_api_error, make_api_response, make_empty_api_error};
 use crate::service_api::helpers::tasking::{MalformedResult, ServiceMissing, TaskingClient, timestamp};
 
-use super::require_header;
+use super::super::require_header;
 
 /// Extra time added to the status duration to ensure it is stable between state changes
 const EXTRA_STATUS_TIME: Duration = Duration::from_secs(1);

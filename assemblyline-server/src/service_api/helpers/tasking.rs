@@ -17,7 +17,7 @@ use assemblyline_models::messages::task::Task;
 use assemblyline_models::types::strings::{Keyword, ServiceVersion};
 use assemblyline_models::types::{ExpandingClassification, JsonMap, ServiceName, Sha256};
 use assemblyline_filestore::FileStore;
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use itertools::Itertools;
 use log::{debug, error, info, warn};
 use parking_lot::Mutex;
@@ -164,10 +164,13 @@ impl TaskingClient {
         })
     }
 
-    pub async fn upload_file(&self, file: &Path, classification: &str, ttl: u32, is_section_image: bool, is_supplementary: bool, expected_sha256: &str) -> Result<()> {
+    pub async fn upload_file(&self, file: &Path, classification: &str, expiry: Option<DateTime<Utc>>,
+                             is_section_image: bool, is_supplementary: bool, expected_sha256: &str) -> Result<()>
+    {
         // Identify the file info of the uploaded file
         let file_info = self.identify.fileinfo(file.to_path_buf(), true, None, None).await.context("fileinfo")?;
 
+        // Validate SHA256 of the uploaded file
         let sha256 = match &file_info.sha256 {
             Some(generated) => {
                 if generated.to_string() != expected_sha256 {
@@ -178,12 +181,6 @@ impl TaskingClient {
             None => bail!("Expected hash not found"),
         };
 
-        // Validate SHA256 of the uploaded file
-        let expiry_ts = if ttl > 0 {
-            Some(chrono::Utc::now() + chrono::TimeDelta::days(ttl.into()))
-        } else {
-            None
-        };
         let Value::Object(mut file_info) = serde_json::to_value(&file_info)? else {
             bail!("Unusable file info");
         };
@@ -195,7 +192,7 @@ impl TaskingClient {
         self.datastore.save_or_freshen_file(
             &sha256,
             file_info,
-            expiry_ts,
+            expiry,
             classification,
             &self.classification_engine,
         ).await.context("save_or_freshen_file")?;
@@ -220,23 +217,32 @@ impl TaskingClient {
         }
 
         // get the currently running configuration for the service
-        let service_config = match self.datastore.get_service_with_delta(&service.name, None).await? {
+        let service_config = self.register_instance_v2(client, log_prefix).await?;
+
+        Ok(RegisterResponse { keep_alive: true, new_heuristics: vec![], service_config })
+    }
+
+    pub async fn register_instance_v2(&self, client: &ClientInfo, log_prefix: &str) -> Result<Service, RegisterError> {
+        let name = client.service_name;
+        let version = client.service_version;
+
+         // get the currently running configuration for the service
+        let service_config = match self.datastore.get_service_with_delta(&name, None).await? {
             Some(config) => config,
             None => {
-                error!("{log_prefix}Service attempted to register without write permissions: {}/{}",
-                       service.name, service.version);
+                error!("{log_prefix}Service attempted to register without write permissions: {name}/{version}");
                 return Err(RegisterError::Permission)
             }
         };
 
         // Validate that this call is for the right service version
-        if service_config.version != service.version {
-            error!("{log_prefix}Service [{}] attempted to register with the wrong version: {} (expected {})",
-                    service.name, service.version, service_config.version);
+        if service_config.version != version {
+            error!("{log_prefix}Service [{name}] attempted to register with the wrong version: {version} (expected {})",
+                   service_config.version);
             return Err(RegisterError::Permission)
         }
 
-        Ok(RegisterResponse { keep_alive: true, new_heuristics: vec![], service_config })
+        Ok(service_config)
     }
 
     pub fn normalize_service_info(&self, mut service_data: JsonMap) -> Result<(Service, Option<Value>), RegisterError> {
@@ -260,7 +266,7 @@ impl TaskingClient {
         }
 
         // Pop unused registration service_data
-        for x in ["file_required", "tool_version"] {
+        for x in ["tool_version"] {
             service_data.remove(x);
         }
 

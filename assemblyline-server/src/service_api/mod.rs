@@ -1,24 +1,44 @@
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use base64::Engine;
 use helpers::tasking::TaskingClient;
+use jsonwebtoken::DecodingKey;
 use poem::middleware::NormalizePath;
 use poem::{Endpoint, EndpointExt, Route, Server};
 
 use crate::logging::LoggerMiddleware;
 use crate::Core;
 use crate::service_api::helpers::auth::{ApiKeyLoader, ServiceAuth};
+use crate::service_api::helpers::token_auth::TokenAuth;
 
 pub mod helpers;
+pub mod health;
 pub mod v1;
+pub mod v2;
 #[cfg(test)]
 pub (crate) mod tests;
 
+const SECRET_NAME: &str = "AL_SERVICE_API_SECRET";
+
 pub async fn api(core: Arc<Core>) -> Result<impl Endpoint> {
+    // setup backend for handling task logic, shared between v1 and 2
     let tasking_client = Arc::new(TaskingClient::new(&core).await?);
+
+    // Setup v1 authentication middleware
     let keys = ApiKeyLoader::new(core.redis_persistant.clone());
     let auth = ServiceAuth::new(core.clone(), keys);
 
+    // Setup v2 authentication middleware
+    let signing_secret = match std::env::var(SECRET_NAME) {
+        Ok(key) => base64::prelude::BASE64_STANDARD.decode(key).context("secret key was not base64 encoded")?,
+        Err(std::env::VarError::NotPresent) => anyhow::bail!("Could not find {SECRET_NAME} environment variable"),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("Could not parse {SECRET_NAME} environment variable")
+    };
+    let signing_key = Arc::new(DecodingKey::from_secret(&signing_secret)?);
+    let token = TokenAuth::new(core.clone(), signing_key);
+
+    // Build the api layout
     Ok(
         Route::new()
         .nest("/api/v1/badlist", v1::badlist::api(core.clone(), auth.clone()))
@@ -26,7 +46,13 @@ pub async fn api(core: Arc<Core>) -> Result<impl Endpoint> {
         .nest("/api/v1/service", v1::service::api(auth.clone()))
         .nest("/api/v1/task", v1::task::api(auth.clone()))
         .nest("/api/v1/safelist", v1::safelist::api(core.clone(), auth))
-        .nest("/healthz", v1::health::api(core.clone()))
+        .nest("/api/v2/badlist", v2::badlist::api(core.clone(), token.clone()))
+        .nest("/api/v2/file", v2::file::api(token.clone()))
+        .nest("/api/v2/service", v2::service::api(token.clone()))
+        .nest("/api/v2/task", v2::task::api(token.clone()))
+        .nest("/api/v2/token", v2::token::api(token.clone()))
+        .nest("/api/v2/safelist", v2::safelist::api(core.clone(), token))
+        .nest("/healthz", health::api(core.clone()))
         .data(tasking_client)
         .with(LoggerMiddleware)
         .with(NormalizePath::new(poem::middleware::TrailingSlash::Trim))
@@ -62,58 +88,29 @@ pub async fn main(core: Core, allow_http_mode: bool) -> Result<()> {
 }
 
 
-// import logging
+macro_rules! require_header {
+    ($headers:ident, $name:expr) => {{
+        use crate::service_api::helpers::make_empty_api_error;
+        match $headers.get($name) {
+            Some(value) => match value.to_str() {
+                Ok(value) => value,
+                Err(_) => return Err(make_empty_api_error(StatusCode::BAD_REQUEST, &format!("Could not parse value of header: {}", $name)))
+            },
+            None => return Err(make_empty_api_error(StatusCode::BAD_REQUEST, &format!("Missing required header: {}", $name)))
+        }
+    }};
 
-// from elasticapm.contrib.flask import ElasticAPM
-// from flask import Flask
-// from flask.logging import default_handler
-// from os import environ, path
+    ($headers:ident, $name:expr, $default:expr) => {{
+        use crate::service_api::helpers::make_empty_api_error;
+        match $headers.get($name) {
+            Some(value) => match value.to_str() {
+                Ok(value) => value,
+                Err(_) => return Err(make_empty_api_error(StatusCode::BAD_REQUEST, &format!("Could not parse value of header: {}", $name)))
+            },
+            None => $default
+        }
+    }}
+}
 
-// from assemblyline.common import forge, log as al_log
-// from assemblyline_service_server.api.v1.badlist import badlist_api
-// from assemblyline_service_server.api.v1.file import file_api
-// from assemblyline_service_server.api.v1.service import service_api
-// from assemblyline_service_server.api.v1.task import task_api
-// from assemblyline_service_server.api.v1.safelist import safelist_api
-// from assemblyline_service_server.healthz import healthz
+pub (crate) use require_header;
 
-// config = forge.get_config()
-// CERT_BUNDLE = (
-//     # If internal encryption is enabled on deployment
-//     environ.get('SERVICE_SERVER_CLIENT_CERT_PATH', '/etc/assemblyline/ssl/service-server/tls.crt'),
-//     environ.get('SERVICE_SERVER_CLIENT_KEY_PATH', '/etc/assemblyline/ssl/service-server/tls.key')
-// )
-
-// # Prepare the logger
-// al_log.init_logging('svc')
-// LOGGER = logging.getLogger('assemblyline.svc_server')
-// LOGGER.info("Service server ready to receive connections...")
-// ssl_context = None
-// if all([path.exists(fp) for fp in CERT_BUNDLE]):
-//     # If all files required are present, start up encrypted comms
-//     ssl_context = CERT_BUNDLE
-
-// # Prepare the app
-// app = Flask('svc-server')
-// app.config['SECRET_KEY'] = config.ui.secret_key
-
-
-// # Setup logging
-// app.logger.setLevel(LOGGER.getEffectiveLevel())
-// app.logger.removeHandler(default_handler)
-// for ph in LOGGER.parent.handlers:
-//     app.logger.addHandler(ph)
-
-// # Setup APMs
-// if config.core.metrics.apm_server.server_url is not None:
-//     app.logger.info(f"Exporting application metrics to: {config.core.metrics.apm_server.server_url}")
-//     ElasticAPM(app, client=forge.get_apm_client("al_svc_server"))
-
-
-// if __name__ == '__main__':
-//     wlog = logging.getLogger('werkzeug')
-//     wlog.setLevel(LOGGER.getEffectiveLevel())
-//     for h in LOGGER.parent.handlers:
-//         wlog.addHandler(h)
-
-//     app.run(host='0.0.0.0', port=5003, debug=config.logging.log_level == 'DEBUG', ssl_context=ssl_context)

@@ -242,6 +242,7 @@ pub struct ServiceDelta {
     pub uses_temp_submission_data: Option<bool>,
     /// REF_SERVICE
     pub uses_metadata: Option<bool>,
+    pub file_required: Option<bool>,
     pub monitored_keys: Option<Vec<String>>,
 
     /// REF_SERVICE

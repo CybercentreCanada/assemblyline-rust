@@ -92,6 +92,7 @@ fn build_service() -> Service {
         uses_tag_scores: Default::default(),
         uses_temp_submission_data: Default::default(),
         uses_metadata: Default::default(),
+        file_required: Default::default(),
         monitored_keys: Default::default(),
         name: "TestSvice".parse().unwrap(),
         version: "100".parse().unwrap(),

@@ -1292,6 +1292,7 @@ pub struct Services {
     /// Global registry type to be used for fetching updates for a service (overridable by a service)
     pub preferred_registry_type: RegistryTypes,
     /// Global preference that controls if services should be privileged to communicate with core infrastucture
+    /// TODO Deprecated, this doesn't do anything
     pub prefer_service_privileged: bool,
     /// How much CPU do we want to reserve relative to the service's request?<br> At `1`, a service's full CPU request will be reserved for them.<br> At `0` (only for very small appliances/dev boxes), the service's CPU will be limited ""but no CPU will be reserved allowing for more flexible scheduling of containers.
     pub cpu_reservation: f64,

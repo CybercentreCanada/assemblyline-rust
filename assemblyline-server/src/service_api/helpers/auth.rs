@@ -3,8 +3,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use assemblyline_models::types::ServiceName;
-use assemblyline_models::types::strings::ServiceVersion;
 use itertools::Itertools;
 use log::{debug, error, warn};
 use parking_lot::Mutex;
@@ -15,6 +13,7 @@ use redis_objects::{Hashmap, RedisObjects};
 
 use crate::Core;
 use crate::constants::{SERVICE_API_KEY_HASH, ServiceApiKeyConfig};
+use crate::service_api::helpers::client_info::ClientInfo;
 
 use super::make_empty_api_error;
 
@@ -186,36 +185,3 @@ impl<E: Endpoint> Endpoint for ServiceAuthImpl<E> {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct ClientInfo {
-    pub client_id: String,
-    pub service_name: ServiceName,
-    pub service_version: ServiceVersion,
-    pub service_tool_version: Option<String>,
-}
-
-impl ClientInfo {
-    fn new(req: &Request) -> Result<Self, &'static str> {
-        let service_tool_version = match req.header("SERVICE-TOOL-VERSION") {
-            None | Some("") => None,
-            Some(header) => Some(header.to_owned())
-        };
-
-        Ok(ClientInfo {
-            client_id: read_required_header(req, "CONTAINER-ID")?.to_owned(),
-            service_name: read_required_header(req, "SERVICE-NAME")?
-                .parse().map_err(|_| "SERVICE-NAME")?,
-            service_version: read_required_header(req, "SERVICE-VERSION")?
-                .replace("stable", "")
-                .parse().map_err(|_| "SERVICE-VERSION")?,
-            service_tool_version,
-        })
-    }
-}
-
-fn read_required_header<'a>(req: &'a Request, name: &'static str) -> Result<&'a str, &'static str> {
-    match req.header(name) {
-        Some(header) => Ok(header),
-        None => Err(name)
-    }
-}

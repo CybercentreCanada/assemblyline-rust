@@ -1,16 +1,3 @@
-// import os
-// import shutil
-// import tempfile
-// from assemblyline_core.tasking_client import TaskingClientException
-
-// from flask import request
-
-// from assemblyline.filestore import FileStoreException
-// from assemblyline_service_server.helper.response import make_api_response, stream_file_response
-// from assemblyline_service_server.api.base import make_subapi_blueprint, api_login
-// from assemblyline_service_server.config import FILESTORE, LOGGER, TASKING_CLIENT
-
-
 use std::sync::Arc;
 
 use assemblyline_models::types::Sha256;
@@ -21,11 +8,11 @@ use poem::{get, handler, put, Body, Endpoint, EndpointExt, Result, Response, Rou
 use serde_json::json;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::service_api::helpers::auth::{ClientInfo, ServiceAuth};
+use crate::service_api::helpers::auth::ServiceAuth;
+use crate::service_api::helpers::client_info::ClientInfo;
 use crate::service_api::helpers::tasking::TaskingClient;
 use crate::service_api::helpers::{copy_to_file, make_api_error, make_api_response, make_empty_api_error};
-use crate::service_api::v1::require_header;
-// use crate::string_utils::safe_str;
+use crate::service_api::require_header;
 use crate::Core;
 
 // SUB_API = 'file'
@@ -145,7 +132,13 @@ async fn upload_file(
         Err(err) => return Err(make_empty_api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Could not move file to temporary storage: {err}"))),
     };
 
-    let upload_result = tasking.upload_file(temp_file.path(), classification, ttl, is_section_image, is_supplementary, sha256).await;
+    let expiry_ts = if ttl > 0 {
+        Some(chrono::Utc::now() + chrono::TimeDelta::days(ttl.into()))
+    } else {
+        None
+    };
+
+    let upload_result = tasking.upload_file(temp_file.path(), classification, expiry_ts, is_section_image, is_supplementary, sha256).await;
 
     if let Err(err) = upload_result {
         warn!("{} - {}: {err:?}", client_info.client_id, client_info.service_name);

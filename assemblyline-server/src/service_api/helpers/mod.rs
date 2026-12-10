@@ -10,9 +10,12 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::common::version::get_version;
 
+pub mod token_auth;
+pub mod tokens;
 pub mod auth;
 pub mod badlist;
 pub mod tasking;
+pub mod client_info;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct APIResponse<'a, B: Send> {
@@ -72,7 +75,7 @@ pub async fn copy_to_file(data: impl AsyncRead + Send) -> Result<NamedTempFile> 
         buffer.truncate(size);
         send.send(buffer).await?;
     }
-    
+
     // wait for writing to finish
     drop(send);
     writer.await?

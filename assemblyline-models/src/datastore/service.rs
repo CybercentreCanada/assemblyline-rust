@@ -360,6 +360,9 @@ pub struct Service {
     /// Does this service use submission metadata for analysis?
     #[serde(default)]
     pub uses_metadata: bool,
+    /// Does this file require the body of the file being analyzed
+    #[serde(default)]
+    pub file_required: bool,
     /// This service watches these temporary keys for changes when partial results are produced.
     #[serde(default)]
     pub monitored_keys: Vec<String>,

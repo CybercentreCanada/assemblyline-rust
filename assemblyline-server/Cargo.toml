@@ -65,6 +65,9 @@ tlsh2 = "1.1"
 # ssdeep = "0.6"
 ffuzzy = "0.3"
 
+base64 = "0.22.1"
+jsonwebtoken = "12"
+
 # Database tools
 redis-objects = { version = "2.0", path = "../redis-objects" }
 
@@ -95,4 +98,4 @@ features = ["auto-initialize"]
 env_logger = "0"
 test-with = "0.8"
 rcgen = "0.14"
-base64 = "0.22.1"
+

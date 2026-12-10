@@ -7,5 +7,9 @@
         "ASSEMBLYLINE_USER": "admin",
         "ASSEMBLYLINE_KEY": "devkey:admin",
         "SAMPLES_LOCATION": "/tmp/al_samples"
-    }
+    },
+    "cSpell.words": [
+        "badlist",
+        "safelist"
+    ]
 }
