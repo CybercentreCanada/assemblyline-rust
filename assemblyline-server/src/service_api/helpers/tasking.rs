@@ -1083,7 +1083,8 @@ impl TaskingClient {
             },
             sha256: result.sha256,
             result_type: result.result_type,
-            size: result.size,
+            // the stored field is mapped as a 32 bit integer, larger files are saved without a size
+            size: result.size.and_then(|size| i32::try_from(size).ok()),
             drop_file: result.drop_file,
             partial: result.partial,
             from_archive: false,
