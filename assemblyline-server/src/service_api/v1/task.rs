@@ -208,9 +208,9 @@ pub mod models {
         /// What type information is given along with this result
         #[serde(default, rename = "type")]
         pub result_type: Option<String>,
-        /// ???
+        /// Size of the file in bytes
         #[serde(default)]
-        pub size: Option<i32>,
+        pub size: Option<u64>,
         /// Use to not pass to other stages after this run
         #[serde(default)]
         pub drop_file: bool,

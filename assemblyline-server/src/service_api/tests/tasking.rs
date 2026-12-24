@@ -519,3 +519,71 @@ async fn parse_sample_result() {
 
     let _output: Success = serde_json::from_str(data).unwrap();
 }
+
+#[test]
+fn parse_result_over_2gib() {
+    let config = assemblyline_markings::classification::sample_config();
+    assemblyline_models::set_global_classification(Arc::new(assemblyline_markings::classification::ClassificationParser::new(config).unwrap()));
+
+    for size in [2_147_483_648_u64, 3_000_000_000] {
+        let mut data: serde_json::Value = serde_json::from_str(include_str!("data/sample_result_1.json")).unwrap();
+        data["result"]["size"] = json!(size);
+
+        let result: crate::service_api::v1::task::models::Result = serde_json::from_value(data["result"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(&result).unwrap()["size"], json!(size));
+
+        let body: crate::service_api::v1::task::FinishedBody = serde_json::from_value(data).unwrap();
+        assert!(matches!(body, crate::service_api::v1::task::FinishedBody::Success(_)));
+    }
+}
+
+#[tokio::test]
+async fn test_finish_result_over_2gib() {
+    let (client, core, _guard, address) = setup(headers()).await;
+
+    let service = setup_service(&core).await;
+    let (mut mock_result, mock_address) = mock_dispatcher().await;
+    let mut task = build_task();
+    task.dispatcher_address = mock_address;
+
+    let mut result: assemblyline_models::datastore::Result = rand::rng().random();
+    result.response.service_name = service.name;
+    result.response.service_version = service.version;
+    result.response.service_tool_version = Some(TOOL_VERSION.to_owned());
+    result.result.sections.push(assemblyline_models::datastore::result::Section {
+        auto_collapse: Default::default(),
+        body: Default::default(),
+        classification: ClassificationString::unrestricted(&core.classification_parser),
+        body_format: assemblyline_models::datastore::result::BodyFormat::Text,
+        body_config: Default::default(),
+        depth: Default::default(),
+        heuristic: None,
+        tags: Default::default(),
+        safelisted_tags: Default::default(),
+        title_text: Default::default(),
+        promote_to: None,
+    });
+    let result_key = result.build_key(Some(&task)).unwrap();
+
+    let serde_json::Value::Object(mut encoded) = serde_json::to_value(&result).unwrap() else { panic!() };
+    encoded.insert("size".to_owned(), json!(3_000_000_000_u64));
+
+    let response = client.post(format!("{address}/api/v1/task/")).json(&json!({
+        "task": task,
+        "freshen": false,
+        "result": encoded
+    })).send().await.unwrap();
+
+    let status = response.status();
+    let body = response.bytes().await.unwrap();
+    debug!("{}", String::from_utf8_lossy(&body));
+    assert_eq!(status.as_u16(), 200);
+
+    // the datastore field is a 32 bit integer, so an oversized value is dropped rather than rejected
+    let db_result = core.datastore.result.get(&result_key, None).await.unwrap().unwrap();
+    assert_eq!(db_result.size, None);
+
+    let (path, _upload) = mock_result.try_recv().unwrap();
+    assert_eq!(path, "/result");
+    assert!(mock_result.try_recv().is_err());
+}
